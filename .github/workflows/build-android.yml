@@ -1,0 +1,69 @@
+name: Build Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.0'
+          channel: stable
+          cache: true
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: yes | sdkmanager --install "ndk;29.0.14033849"
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run download engine tests
+        run: flutter test test/download_engine_test.dart
+
+      - name: Build arm64 release APK
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+
+      - name: Prepare artifact
+        run: |
+          mkdir -p dist
+          TAG="${GITHUB_REF_NAME:-dev}"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/SelenePlus-${TAG}-arm64.apk"
+          ls -lh dist/
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: selene-plus-android-arm64
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub prerelease
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.apk \
+            --prerelease \
+            --title "Selene+ $GITHUB_REF_NAME 离线缓存测试版" \
+            --notes "基于 Selene v1.6.8 添加 Android 离线 HLS 缓存与本地播放功能（包名 org.whitenorth.selene，应用名 Selene+，可与原版共存；debug 签名）。"
