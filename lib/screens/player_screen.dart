@@ -22,6 +22,10 @@ import '../widgets/player_details_panel.dart';
 import '../widgets/player_episodes_panel.dart';
 import '../widgets/player_sources_panel.dart';
 import '../widgets/windows_title_bar.dart';
+import '../services/download/download_manager.dart';
+import '../services/download/download_task.dart';
+import '../widgets/download_episodes_sheet.dart';
+import 'downloads_screen.dart';
 
 class PlayerScreen extends StatefulWidget {
   final String? source;
@@ -681,9 +685,22 @@ class _PlayerScreenState extends State<PlayerScreen>
         _dlnaPlayerController?.updateVideoUrl(finalUrl, formattedTitle,
             startAt: startAt);
       } else {
-        // 本地播放：根据设备类型调用对应播放器的 updateDataSource
-        await _videoPlayerController?.updateDataSource(finalUrl,
-            startAt: startAt);
+        // 本地播放：优先使用已缓存的本地 HLS
+        final cached = DownloadManager.instance.completedTaskFor(
+          currentSource,
+          currentID,
+          currentEpisodeIndex,
+          url: newUrl,
+        );
+        if (cached != null) {
+          final localUrl = await DownloadManager.instance.playUrl(cached);
+          debugPrint('优先使用离线缓存播放: $localUrl');
+          await _videoPlayerController?.updateDataSource(localUrl,
+              startAt: startAt);
+        } else {
+          await _videoPlayerController?.updateDataSource(finalUrl,
+              startAt: startAt);
+        }
       }
     } catch (e) {
       // 静默处理错误
@@ -1237,6 +1254,66 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   /// 构建视频详情展示区域
+  Future<void> _openDownloadSheet() async {
+    final detail = currentDetail;
+    if (detail == null || detail.episodes.isEmpty) return;
+
+    if (detail.episodes.length == 1) {
+      final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      final existing = DownloadManager.instance.taskFor(
+        detail.source,
+        detail.id,
+        0,
+      );
+      if (existing != null &&
+          (existing.isCompleted || existing.isActive)) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(existing.isCompleted ? '当前影片已缓存' : '当前影片正在缓存队列中'),
+            action: SnackBarAction(
+              label: '查看',
+              onPressed: () {
+                navigator.push(
+                  MaterialPageRoute(builder: (_) => const DownloadsScreen()),
+                );
+              },
+            ),
+          ),
+        );
+        return;
+      }
+      final added = await DownloadManager.instance.enqueue(
+        detail: detail,
+        episodeIndexes: const [0],
+        searchTitle: searchTitle,
+      );
+      if (!mounted) return;
+      if (added > 0) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: const Text('已加入离线缓存队列'),
+            action: SnackBarAction(
+              label: '查看',
+              onPressed: () {
+                navigator.push(
+                  MaterialPageRoute(builder: (_) => const DownloadsScreen()),
+                );
+              },
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    await DownloadEpisodesSheet.show(
+      context,
+      detail: detail,
+      searchTitle: searchTitle,
+    );
+  }
+
   Widget _buildVideoDetailSection(ThemeData theme) {
     final isDarkMode = theme.brightness == Brightness.dark;
 
@@ -1272,6 +1349,39 @@ class _PlayerScreenState extends State<PlayerScreen>
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                  if (!DeviceUtils.isPC()) ...[
+                    const SizedBox(width: 12),
+                    ListenableBuilder(
+                      listenable: DownloadManager.instance,
+                      builder: (context, _) {
+                        final task = DownloadManager.instance.taskFor(
+                          currentSource,
+                          currentID,
+                          currentEpisodeIndex,
+                        );
+                        final isDone = task?.isCompleted ?? false;
+                        final isActive = task?.isActive ?? false;
+                        return GestureDetector(
+                          onTap: _openDownloadSheet,
+                          child: Icon(
+                            isDone
+                                ? Icons.download_done
+                                : (isActive
+                                    ? Icons.downloading
+                                    : Icons.download_outlined),
+                            color: isDone
+                                ? const Color(0xFF2ecc71)
+                                : (isActive
+                                    ? const Color(0xFF3b82f6)
+                                    : (isDarkMode
+                                        ? Colors.grey[400]
+                                        : Colors.grey[600])),
+                            size: 26,
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                   const SizedBox(width: 12),
                   GestureDetector(
                     onTap: _toggleFavorite,
@@ -1312,6 +1422,44 @@ class _PlayerScreenState extends State<PlayerScreen>
                       ),
                     ),
                   ),
+                  if (!DeviceUtils.isPC())
+                    ListenableBuilder(
+                      listenable: DownloadManager.instance,
+                      builder: (context, _) {
+                        final cached =
+                            DownloadManager.instance.completedTaskFor(
+                          currentSource,
+                          currentID,
+                          currentEpisodeIndex,
+                        );
+                        if (cached == null) return const SizedBox.shrink();
+                        return Container(
+                          margin: const EdgeInsets.only(left: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2ecc71)
+                                .withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: const Color(0xFF2ecc71)
+                                  .withValues(alpha: 0.6),
+                              width: 1,
+                            ),
+                          ),
+                          child: const Text(
+                            '已缓存',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF2ecc71),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
 
                   const SizedBox(width: 12),
 
@@ -1606,6 +1754,32 @@ class _PlayerScreenState extends State<PlayerScreen>
 
               const Spacer(),
 
+              if (!DeviceUtils.isPC()) ...[
+                _HoverButton(
+                  onTap: _openDownloadSheet,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.download_outlined,
+                        size: 16,
+                        color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        '缓存',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color:
+                              isDarkMode ? Colors.grey[400] : Colors.grey[600],
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 16),
+              ],
+
               // 滚动到当前集数按钮
               Transform.translate(
                 offset: const Offset(0, 3.5),
@@ -1686,53 +1860,71 @@ class _PlayerScreenState extends State<PlayerScreen>
               height: buttonHeight,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: ListView.builder(
-                  controller: _episodesScrollController,
-                  scrollDirection: Axis.horizontal,
-                  itemCount: currentDetail!.episodes.length,
-                  itemBuilder: (context, index) {
-                    final episodeIndex = _isEpisodesReversed
-                        ? currentDetail!.episodes.length - 1 - index
-                        : index;
-                    final isCurrentEpisode =
-                        episodeIndex == currentEpisodeIndex;
+                child: ListenableBuilder(
+                  listenable: DownloadManager.instance,
+                  builder: (context, _) {
+                    return ListView.builder(
+                      controller: _episodesScrollController,
+                      scrollDirection: Axis.horizontal,
+                      itemCount: currentDetail!.episodes.length,
+                      itemBuilder: (context, index) {
+                        final episodeIndex = _isEpisodesReversed
+                            ? currentDetail!.episodes.length - 1 - index
+                            : index;
+                        final isCurrentEpisode =
+                            episodeIndex == currentEpisodeIndex;
 
-                    // 获取集数名称，如果episodesTitles为空或长度不够，则使用默认格式
-                    String episodeTitle = '';
-                    if (currentDetail!.episodesTitles.isNotEmpty &&
-                        episodeIndex < currentDetail!.episodesTitles.length) {
-                      episodeTitle =
-                          currentDetail!.episodesTitles[episodeIndex];
-                    } else {
-                      episodeTitle = '第${episodeIndex + 1}集';
-                    }
+                        // 获取集数名称，如果episodesTitles为空或长度不够，则使用默认格式
+                        String episodeTitle = '';
+                        if (currentDetail!.episodesTitles.isNotEmpty &&
+                            episodeIndex <
+                                currentDetail!.episodesTitles.length) {
+                          episodeTitle =
+                              currentDetail!.episodesTitles[episodeIndex];
+                        } else {
+                          episodeTitle = '第${episodeIndex + 1}集';
+                        }
 
-                    return Container(
-                      width: buttonWidth,
-                      margin: const EdgeInsets.only(right: 6),
-                      child: AspectRatio(
-                        aspectRatio: 3 / 2, // 严格保持3:2宽高比
-                        child: _EpisodeCardWithHover(
-                          isCurrentEpisode: isCurrentEpisode,
-                          isDarkMode: isDarkMode,
-                          episodeIndex: episodeIndex,
-                          episodeTitle: episodeTitle,
-                          onTap: isCurrentEpisode
-                              ? null
-                              : () {
-                                  // 显示切换加载蒙版
-                                  setState(() {
-                                    _showSwitchLoadingOverlay = true;
-                                    _switchLoadingMessage = '切换选集...';
-                                  });
+                        final downloadStatus = DeviceUtils.isPC()
+                            ? null
+                            : DownloadManager.instance
+                                .taskFor(
+                                  currentSource,
+                                  currentID,
+                                  episodeIndex,
+                                )
+                                ?.status;
 
-                                  // 集数切换前保存进度
-                                  _saveProgress(force: true, scene: '选集列表点击');
+                        return Container(
+                          width: buttonWidth,
+                          margin: const EdgeInsets.only(right: 6),
+                          child: AspectRatio(
+                            aspectRatio: 3 / 2, // 严格保持3:2宽高比
+                            child: _EpisodeCardWithHover(
+                              isCurrentEpisode: isCurrentEpisode,
+                              isDarkMode: isDarkMode,
+                              episodeIndex: episodeIndex,
+                              episodeTitle: episodeTitle,
+                              downloadStatus: downloadStatus,
+                              onTap: isCurrentEpisode
+                                  ? null
+                                  : () {
+                                      // 显示切换加载蒙版
+                                      setState(() {
+                                        _showSwitchLoadingOverlay = true;
+                                        _switchLoadingMessage = '切换选集...';
+                                      });
 
-                                  startPlay(episodeIndex, 0);
-                                },
-                        ),
-                      ),
+                                      // 集数切换前保存进度
+                                      _saveProgress(
+                                          force: true, scene: '选集列表点击');
+
+                                      startPlay(episodeIndex, 0);
+                                    },
+                            ),
+                          ),
+                        );
+                      },
                     );
                   },
                 ),
@@ -1789,28 +1981,48 @@ class _PlayerScreenState extends State<PlayerScreen>
                   )),
                   child: StatefulBuilder(
                     builder: (BuildContext context, StateSetter setState) {
-                      return PlayerEpisodesPanel(
-                        theme: theme,
-                        episodes: currentDetail!.episodes,
-                        episodesTitles: currentDetail!.episodesTitles,
-                        currentEpisodeIndex: currentEpisodeIndex,
-                        isReversed: _isEpisodesReversed,
-                        crossAxisCount: crossAxisCount,
-                        onEpisodeTap: (index) {
-                          Navigator.pop(context);
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            this.setState(() {
-                              _showSwitchLoadingOverlay = true;
-                              _switchLoadingMessage = '切换选集...';
-                            });
-                          });
-                          _saveProgress(force: true, scene: '选集面板点击');
-                          startPlay(index, 0);
-                        },
-                        onToggleOrder: () {
-                          setState(() {
-                            _isEpisodesReversed = !_isEpisodesReversed;
-                          });
+                      return ListenableBuilder(
+                        listenable: DownloadManager.instance,
+                        builder: (panelCtx, _) {
+                          return PlayerEpisodesPanel(
+                            theme: theme,
+                            episodes: currentDetail!.episodes,
+                            episodesTitles: currentDetail!.episodesTitles,
+                            currentEpisodeIndex: currentEpisodeIndex,
+                            isReversed: _isEpisodesReversed,
+                            crossAxisCount: crossAxisCount,
+                            getDownloadStatus: DeviceUtils.isPC()
+                                ? null
+                                : (episodeIndex) => DownloadManager.instance
+                                    .taskFor(
+                                      currentSource,
+                                      currentID,
+                                      episodeIndex,
+                                    )
+                                    ?.status,
+                            onDownloadTap: DeviceUtils.isPC()
+                                ? null
+                                : () {
+                                    Navigator.pop(panelCtx);
+                                    _openDownloadSheet();
+                                  },
+                            onEpisodeTap: (index) {
+                              Navigator.pop(panelCtx);
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                this.setState(() {
+                                  _showSwitchLoadingOverlay = true;
+                                  _switchLoadingMessage = '切换选集...';
+                                });
+                              });
+                              _saveProgress(force: true, scene: '选集面板点击');
+                              startPlay(index, 0);
+                            },
+                            onToggleOrder: () {
+                              setState(() {
+                                _isEpisodesReversed = !_isEpisodesReversed;
+                              });
+                            },
+                          );
                         },
                       );
                     },
@@ -1837,31 +2049,51 @@ class _PlayerScreenState extends State<PlayerScreen>
       builder: (context) {
         return StatefulBuilder(
           builder: (BuildContext context, StateSetter setState) {
-            return Container(
+            return SizedBox(
               height: panelHeight,
               width: double.infinity,
-              child: PlayerEpisodesPanel(
-                theme: theme,
-                episodes: currentDetail!.episodes,
-                episodesTitles: currentDetail!.episodesTitles,
-                currentEpisodeIndex: currentEpisodeIndex,
-                isReversed: _isEpisodesReversed,
-                crossAxisCount: crossAxisCount,
-                onEpisodeTap: (index) {
-                  Navigator.pop(context);
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    this.setState(() {
-                      _showSwitchLoadingOverlay = true;
-                      _switchLoadingMessage = '切换选集...';
-                    });
-                  });
-                  _saveProgress(force: true, scene: '选集面板点击');
-                  startPlay(index, 0);
-                },
-                onToggleOrder: () {
-                  setState(() {
-                    _isEpisodesReversed = !_isEpisodesReversed;
-                  });
+              child: ListenableBuilder(
+                listenable: DownloadManager.instance,
+                builder: (panelCtx, _) {
+                  return PlayerEpisodesPanel(
+                    theme: theme,
+                    episodes: currentDetail!.episodes,
+                    episodesTitles: currentDetail!.episodesTitles,
+                    currentEpisodeIndex: currentEpisodeIndex,
+                    isReversed: _isEpisodesReversed,
+                    crossAxisCount: crossAxisCount,
+                    getDownloadStatus: DeviceUtils.isPC()
+                        ? null
+                        : (episodeIndex) => DownloadManager.instance
+                            .taskFor(
+                              currentSource,
+                              currentID,
+                              episodeIndex,
+                            )
+                            ?.status,
+                    onDownloadTap: DeviceUtils.isPC()
+                        ? null
+                        : () {
+                            Navigator.pop(panelCtx);
+                            _openDownloadSheet();
+                          },
+                    onEpisodeTap: (index) {
+                      Navigator.pop(panelCtx);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        this.setState(() {
+                          _showSwitchLoadingOverlay = true;
+                          _switchLoadingMessage = '切换选集...';
+                        });
+                      });
+                      _saveProgress(force: true, scene: '选集面板点击');
+                      startPlay(index, 0);
+                    },
+                    onToggleOrder: () {
+                      setState(() {
+                        _isEpisodesReversed = !_isEpisodesReversed;
+                      });
+                    },
+                  );
                 },
               ),
             );
@@ -3061,6 +3293,7 @@ class _EpisodeCardWithHover extends StatefulWidget {
   final bool isDarkMode;
   final int episodeIndex;
   final String episodeTitle;
+  final DownloadStatus? downloadStatus;
   final VoidCallback? onTap;
 
   const _EpisodeCardWithHover({
@@ -3068,6 +3301,7 @@ class _EpisodeCardWithHover extends StatefulWidget {
     required this.isDarkMode,
     required this.episodeIndex,
     required this.episodeTitle,
+    this.downloadStatus,
     this.onTap,
   });
 
@@ -3080,6 +3314,7 @@ class _EpisodeCardWithHoverState extends State<_EpisodeCardWithHover> {
 
   @override
   Widget build(BuildContext context) {
+    final status = widget.downloadStatus;
     return MouseRegion(
       cursor: (DeviceUtils.isPC() && !widget.isCurrentEpisode)
           ? SystemMouseCursors.click
@@ -3129,6 +3364,23 @@ class _EpisodeCardWithHoverState extends State<_EpisodeCardWithHover> {
                   ),
                 ),
               ),
+              // 右上角缓存状态角标
+              if (status == DownloadStatus.completed ||
+                  status == DownloadStatus.downloading ||
+                  status == DownloadStatus.waiting)
+                Positioned(
+                  top: 3,
+                  right: 4,
+                  child: Icon(
+                    status == DownloadStatus.completed
+                        ? Icons.check_circle
+                        : Icons.downloading,
+                    size: 12,
+                    color: status == DownloadStatus.completed
+                        ? const Color(0xFF2ecc71)
+                        : const Color(0xFF3b82f6),
+                  ),
+                ),
               // 中间集数名称
               Center(
                 child: Padding(

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'user_data_service.dart';
+import 'local_mode_storage_service.dart';
 import '../screens/login_screen.dart';
 import '../models/favorite_item.dart';
 import '../models/search_result.dart';
@@ -465,6 +466,51 @@ class ApiService {
       return response;
     } catch (e) {
       return ApiResponse.error('保存播放记录异常: ${e.toString()}');
+    }
+  }
+
+  /// 静默保存播放记录（离线播放专用）：
+  /// - 本地模式直接写入本地记录
+  /// - 服务器模式尽力上报，失败或 401 时不清空登录态、不跳转登录页
+  static Future<void> savePlayRecordSilently(PlayRecord playRecord) async {
+    try {
+      final isLocalMode = await UserDataService.getIsLocalMode();
+      if (isLocalMode) {
+        await LocalModeStorageService.savePlayRecord(playRecord);
+        return;
+      }
+
+      final baseUrl = await _getBaseUrl();
+      final cookies = await _getCookies();
+      if (baseUrl == null ||
+          baseUrl.isEmpty ||
+          cookies == null ||
+          cookies.isEmpty) {
+        return;
+      }
+
+      final cleanBaseUrl = baseUrl.endsWith('/')
+          ? baseUrl.substring(0, baseUrl.length - 1)
+          : baseUrl;
+      final url = '$cleanBaseUrl/api/playrecords';
+      final body = jsonEncode({
+        'key': '${playRecord.source}+${playRecord.id}',
+        'record': playRecord.toJson(),
+      });
+
+      await http
+          .post(
+            Uri.parse(url),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'Cookie': cookies,
+            },
+            body: body,
+          )
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // 离线或超时时静默忽略
     }
   }
 

@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import 'package:http/http.dart' as http;
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/downloads_screen.dart';
+import 'services/download/download_manager.dart';
 import 'services/user_data_service.dart';
 import 'services/api_service.dart';
 import 'services/theme_service.dart';
@@ -37,6 +39,9 @@ void main() async {
   // 启动定期清理
   cacheService.startPeriodicCleanup();
 
+  // 初始化离线缓存管理器
+  await DownloadManager.instance.init();
+
   runApp(const SeleneApp());
 
   // 初始化 Windows 窗口配置
@@ -48,7 +53,7 @@ void main() async {
       win.minSize = minSize;
       win.size = initialSize;
       win.alignment = Alignment.center;
-      win.title = "Selene";
+      win.title = "Selene+";
       win.show();
     });
   }
@@ -64,7 +69,7 @@ class SeleneApp extends StatelessWidget {
       child: Consumer<ThemeService>(
         builder: (context, themeService, child) {
           return MaterialApp(
-            title: 'Selene',
+            title: 'Selene+',
             debugShowCheckedModeBanner: false,
             theme: themeService.lightTheme,
             darkTheme: themeService.darkTheme,
@@ -231,6 +236,35 @@ class _AppWrapperState extends State<AppWrapper> {
                             : const Color(0xFF2c3e50),
                       ),
                     ),
+                    if (!Platform.isWindows &&
+                        !Platform.isMacOS &&
+                        DownloadManager.instance.tasks.isNotEmpty) ...[
+                      const SizedBox(height: 20),
+                      TextButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const DownloadsScreen(),
+                            ),
+                          );
+                        },
+                        icon: Icon(
+                          Icons.download_done,
+                          size: 18,
+                          color: themeService.isDarkMode
+                              ? const Color(0xFF2ecc71)
+                              : const Color(0xFF27ae60),
+                        ),
+                        label: Text(
+                          '进入离线缓存',
+                          style: TextStyle(
+                            color: themeService.isDarkMode
+                                ? const Color(0xFF2ecc71)
+                                : const Color(0xFF27ae60),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

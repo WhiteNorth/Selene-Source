@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/download/download_task.dart';
 import '../utils/device_utils.dart';
 
 class PlayerEpisodesPanel extends StatefulWidget {
@@ -10,6 +11,8 @@ class PlayerEpisodesPanel extends StatefulWidget {
   final Function(int) onEpisodeTap;
   final VoidCallback onToggleOrder;
   final int crossAxisCount;
+  final DownloadStatus? Function(int episodeIndex)? getDownloadStatus;
+  final VoidCallback? onDownloadTap;
 
   const PlayerEpisodesPanel({
     super.key,
@@ -21,6 +24,8 @@ class PlayerEpisodesPanel extends StatefulWidget {
     required this.onEpisodeTap,
     required this.onToggleOrder,
     this.crossAxisCount = 2,
+    this.getDownloadStatus,
+    this.onDownloadTap,
   });
 
   @override
@@ -59,8 +64,8 @@ class _PlayerEpisodesPanelState extends State<PlayerEpisodesPanel> {
 
     final crossAxisCount = widget.crossAxisCount;
     const mainAxisSpacing = 12.0;
-    final childAspectRatio = widget.crossAxisCount == 4 
-        ? 2.2 
+    final childAspectRatio = widget.crossAxisCount == 4
+        ? 2.2
         : (widget.crossAxisCount == 3 ? 2.0 : 3.0);
 
     final itemWidth =
@@ -91,7 +96,6 @@ class _PlayerEpisodesPanelState extends State<PlayerEpisodesPanel> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
                   '选集 (${widget.episodes.length})',
@@ -99,6 +103,13 @@ class _PlayerEpisodesPanelState extends State<PlayerEpisodesPanel> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
+                const Spacer(),
+                if (widget.onDownloadTap != null)
+                  TextButton.icon(
+                    onPressed: widget.onDownloadTap,
+                    icon: const Icon(Icons.download_outlined, size: 18),
+                    label: const Text('缓存'),
+                  ),
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
@@ -117,8 +128,8 @@ class _PlayerEpisodesPanelState extends State<PlayerEpisodesPanel> {
                 crossAxisCount: widget.crossAxisCount,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: widget.crossAxisCount == 4 
-                    ? 2.2 
+                childAspectRatio: widget.crossAxisCount == 4
+                    ? 2.2
                     : (widget.crossAxisCount == 3 ? 2.0 : 3.0),
               ),
               itemCount: widget.episodes.length,
@@ -141,7 +152,10 @@ class _PlayerEpisodesPanelState extends State<PlayerEpisodesPanel> {
                   isCurrentEpisode: isCurrentEpisode,
                   isDarkMode: isDarkMode,
                   episodeTitle: episodeTitle,
-                  onTap: isCurrentEpisode ? null : () => widget.onEpisodeTap(episodeIndex),
+                  downloadStatus: widget.getDownloadStatus?.call(episodeIndex),
+                  onTap: isCurrentEpisode
+                      ? null
+                      : () => widget.onEpisodeTap(episodeIndex),
                 );
               },
             ),
@@ -152,33 +166,37 @@ class _PlayerEpisodesPanelState extends State<PlayerEpisodesPanel> {
   }
 }
 
-
 /// 带 hover 效果的选集面板项（PC 端专用）
 class _EpisodePanelItemWithHover extends StatefulWidget {
   final bool isCurrentEpisode;
   final bool isDarkMode;
   final String episodeTitle;
+  final DownloadStatus? downloadStatus;
   final VoidCallback? onTap;
 
   const _EpisodePanelItemWithHover({
     required this.isCurrentEpisode,
     required this.isDarkMode,
     required this.episodeTitle,
+    this.downloadStatus,
     this.onTap,
   });
 
   @override
-  State<_EpisodePanelItemWithHover> createState() => _EpisodePanelItemWithHoverState();
+  State<_EpisodePanelItemWithHover> createState() =>
+      _EpisodePanelItemWithHoverState();
 }
 
-class _EpisodePanelItemWithHoverState extends State<_EpisodePanelItemWithHover> {
+class _EpisodePanelItemWithHoverState
+    extends State<_EpisodePanelItemWithHover> {
   bool _isHovering = false;
 
   @override
   Widget build(BuildContext context) {
+    final status = widget.downloadStatus;
     return MouseRegion(
-      cursor: (DeviceUtils.isPC() && !widget.isCurrentEpisode) 
-          ? SystemMouseCursors.click 
+      cursor: (DeviceUtils.isPC() && !widget.isCurrentEpisode)
+          ? SystemMouseCursors.click
           : MouseCursor.defer,
       onEnter: (_) {
         if (DeviceUtils.isPC() && !widget.isCurrentEpisode) {
@@ -197,34 +215,53 @@ class _EpisodePanelItemWithHoverState extends State<_EpisodePanelItemWithHover> 
             color: widget.isCurrentEpisode
                 ? Colors.green.withValues(alpha: 0.2)
                 : (_isHovering && DeviceUtils.isPC()
-                    ? (widget.isDarkMode 
-                        ? const Color(0xFF1A3D2E)  // 深色模式下的浅绿色
-                        : const Color(0xFFE8F5E9))  // 浅色模式下的浅绿色
+                    ? (widget.isDarkMode
+                        ? const Color(0xFF1A3D2E) // 深色模式下的浅绿色
+                        : const Color(0xFFE8F5E9)) // 浅色模式下的浅绿色
                     : (widget.isDarkMode ? Colors.grey[800] : Colors.grey[200])),
             borderRadius: BorderRadius.circular(8),
             border: widget.isCurrentEpisode
                 ? Border.all(color: Colors.green, width: 2)
                 : null,
           ),
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Text(
-                widget.episodeTitle,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: widget.isCurrentEpisode
-                      ? Colors.green
-                      : (widget.isDarkMode
-                          ? Colors.white
-                          : Colors.black),
-                  fontWeight: FontWeight.w500,
-                  fontSize: 14,
+          child: Stack(
+            children: [
+              Center(
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Text(
+                    widget.episodeTitle,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: widget.isCurrentEpisode
+                          ? Colors.green
+                          : (widget.isDarkMode ? Colors.white : Colors.black),
+                      fontWeight: FontWeight.w500,
+                      fontSize: 14,
+                    ),
+                  ),
                 ),
               ),
-            ),
+              if (status == DownloadStatus.completed ||
+                  status == DownloadStatus.downloading ||
+                  status == DownloadStatus.waiting)
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: Icon(
+                    status == DownloadStatus.completed
+                        ? Icons.check_circle
+                        : Icons.downloading,
+                    size: 13,
+                    color: status == DownloadStatus.completed
+                        ? const Color(0xFF2ecc71)
+                        : const Color(0xFF3b82f6),
+                  ),
+                ),
+            ],
           ),
         ),
       ),

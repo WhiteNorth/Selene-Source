@@ -9,7 +9,9 @@ import '../services/subscription_service.dart';
 import '../utils/device_utils.dart';
 import '../utils/font_utils.dart';
 import '../widgets/windows_title_bar.dart';
+import '../services/download/download_manager.dart';
 import 'home_screen.dart';
+import 'downloads_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -828,6 +830,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                 ),
         ),
+        if (!DeviceUtils.isPC()) ...[
+          const SizedBox(height: 16),
+          _buildOfflineDownloadsButton(),
+        ],
       ],
     );
   }
@@ -1095,8 +1101,55 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                   ),
           ),
+          if (!DeviceUtils.isPC()) ...[
+            const SizedBox(height: 16),
+            _buildOfflineDownloadsButton(),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildOfflineDownloadsButton() {
+    return ListenableBuilder(
+      listenable: DownloadManager.instance,
+      builder: (context, _) {
+        final count = DownloadManager.instance.tasks
+            .where((t) => t.isCompleted)
+            .length;
+        final label = count > 0 ? '离线缓存 ($count 集)' : '离线缓存';
+        return SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const DownloadsScreen(),
+                ),
+              );
+            },
+            icon: const Icon(Icons.download_done, size: 18),
+            label: Text(
+              label,
+              style: FontUtils.poppins(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF2c3e50),
+              side: BorderSide(
+                color: const Color(0xFF2c3e50).withValues(alpha: 0.35),
+              ),
+              backgroundColor: Colors.white.withValues(alpha: 0.45),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

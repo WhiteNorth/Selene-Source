@@ -508,7 +508,7 @@ class _MobilePlayerControlsState extends State<MobilePlayerControls> {
         _buildBottomGradient(),
         if (_isFullscreen) _buildCurrentTime(),
         _buildBackButton(),
-        _buildCastButton(),
+        if (widget.onCastStarted != null) _buildCastButton(),
         _buildCenterPlayPause(),
         _buildProgressBar(),
         _buildBottomControls(),

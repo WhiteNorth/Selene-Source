@@ -5,6 +5,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/user_data_service.dart';
 import '../screens/login_screen.dart';
+import '../screens/downloads_screen.dart';
+import '../services/download/download_manager.dart';
 import '../services/douban_cache_service.dart';
 import '../services/page_cache_service.dart';
 import '../services/live_service.dart';
@@ -674,45 +676,36 @@ class _UserMenuState extends State<UserMenu> {
                     ),
                   ],
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // 用户信息区域
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        children: [
-                          // 本地模式下不显示"当前模式"标签
-                          if (!_isLocalMode)
-                            Text(
-                              '当前用户',
-                              style: FontUtils.poppins(
-                                fontSize: 12,
-                                color: widget.isDarkMode
-                                    ? const Color(0xFF9ca3af)
-                                    : const Color(0xFF6b7280),
-                                fontWeight: FontWeight.w400,
-                              ),
-                            ),
-                          if (!_isLocalMode) const SizedBox(height: 8),
-                          // 用户名或本地模式
-                          if (_isLocalMode)
-                            Text(
-                              '本地模式',
-                              style: FontUtils.poppins(
-                                fontSize: 18,
-                                color: widget.isDarkMode
-                                    ? const Color(0xFFffffff)
-                                    : const Color(0xFF1f2937),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            )
-                          else
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(context).size.height * 0.85,
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // 用户信息区域
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            children: [
+                              // 本地模式下不显示"当前模式"标签
+                              if (!_isLocalMode)
                                 Text(
-                                  _username ?? '未知用户',
+                                  '当前用户',
+                                  style: FontUtils.poppins(
+                                    fontSize: 12,
+                                    color: widget.isDarkMode
+                                        ? const Color(0xFF9ca3af)
+                                        : const Color(0xFF6b7280),
+                                    fontWeight: FontWeight.w400,
+                                  ),
+                                ),
+                              if (!_isLocalMode) const SizedBox(height: 8),
+                              // 用户名或本地模式
+                              if (_isLocalMode)
+                                Text(
+                                  '本地模式',
                                   style: FontUtils.poppins(
                                     fontSize: 18,
                                     color: widget.isDarkMode
@@ -720,283 +713,457 @@ class _UserMenuState extends State<UserMenu> {
                                         : const Color(0xFF1f2937),
                                     fontWeight: FontWeight.w600,
                                   ),
+                                )
+                              else
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      _username ?? '未知用户',
+                                      style: FontUtils.poppins(
+                                        fontSize: 18,
+                                        color: widget.isDarkMode
+                                            ? const Color(0xFFffffff)
+                                            : const Color(0xFF1f2937),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    // 角色标签
+                                    _buildRoleTag(),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                // 角色标签
-                                _buildRoleTag(),
-                              ],
-                            ),
+                            ],
+                          ),
+                        ),
+                        // 分割线
+                        Container(
+                          height: 1,
+                          color: widget.isDarkMode
+                              ? const Color(0xFF374151)
+                              : const Color(0xFFe5e7eb),
+                        ),
+                        // 豆瓣数据源选项
+                        _buildOptionSelector(
+                          title: '豆瓣数据源',
+                          currentValue: _doubanDataSource,
+                          options: const [
+                            '直连',
+                            'Cors Proxy By Zwei',
+                            '豆瓣 CDN By CMLiussss（腾讯云）',
+                            '豆瓣 CDN By CMLiussss（阿里云）',
+                          ],
+                          onChanged: (value) async {
+                            await UserDataService.saveDoubanDataSource(value);
+                            if (!mounted) return;
+                            setState(() {
+                              _doubanDataSource = value;
+                            });
+                          },
+                          icon: LucideIcons.database,
+                        ),
+                        // 分割线
+                        Container(
+                          height: 1,
+                          color: widget.isDarkMode
+                              ? const Color(0xFF374151)
+                              : const Color(0xFFe5e7eb),
+                        ),
+                        // 豆瓣图片源选项
+                        _buildOptionSelector(
+                          title: '豆瓣图片源',
+                          currentValue: _doubanImageSource,
+                          options: const [
+                            '直连',
+                            '豆瓣官方精品 CDN',
+                            '豆瓣 CDN By CMLiussss（腾讯云）',
+                            '豆瓣 CDN By CMLiussss（阿里云）',
+                          ],
+                          onChanged: (value) async {
+                            await UserDataService.saveDoubanImageSource(value);
+                            if (!mounted) return;
+                            setState(() {
+                              _doubanImageSource = value;
+                            });
+                          },
+                          icon: LucideIcons.image,
+                        ),
+                        // 分割线
+                        Container(
+                          height: 1,
+                          color: widget.isDarkMode
+                              ? const Color(0xFF374151)
+                              : const Color(0xFFe5e7eb),
+                        ),
+                        // M3U8 代理 URL 选项
+                        _buildInputOption(
+                          title: 'M3U8 代理 URL',
+                          currentValue: _m3u8ProxyUrl,
+                          onTap: _showM3u8ProxyUrlDialog,
+                          icon: LucideIcons.link,
+                        ),
+                        // 分割线
+                        Container(
+                          height: 1,
+                          color: widget.isDarkMode
+                              ? const Color(0xFF374151)
+                              : const Color(0xFFe5e7eb),
+                        ),
+                        // 优选测速选项
+                        _buildToggleOption(
+                          title: '优选测速',
+                          value: _preferSpeedTest,
+                          onChanged: (value) async {
+                            await UserDataService.savePreferSpeedTest(value);
+                            if (!mounted) return;
+                            setState(() {
+                              _preferSpeedTest = value;
+                            });
+                          },
+                          icon: LucideIcons.zap,
+                        ),
+                        // 本地搜索选项（本地模式下不显示）
+                        if (!_isLocalMode) ...[
+                          // 分割线
+                          Container(
+                            height: 1,
+                            color: widget.isDarkMode
+                                ? const Color(0xFF374151)
+                                : const Color(0xFFe5e7eb),
+                          ),
+                          _buildToggleOption(
+                            title: '本地搜索',
+                            value: _localSearch,
+                            onChanged: (value) async {
+                              await UserDataService.saveLocalSearch(value);
+                              if (!mounted) return;
+                              setState(() {
+                                _localSearch = value;
+                              });
+                            },
+                            icon: LucideIcons.search,
+                          ),
                         ],
-                      ),
-                    ),
-                    // 分割线
-                    Container(
-                      height: 1,
-                      color: widget.isDarkMode
-                          ? const Color(0xFF374151)
-                          : const Color(0xFFe5e7eb),
-                    ),
-                    // 豆瓣数据源选项
-                    _buildOptionSelector(
-                      title: '豆瓣数据源',
-                      currentValue: _doubanDataSource,
-                      options: const [
-                        '直连',
-                        'Cors Proxy By Zwei',
-                        '豆瓣 CDN By CMLiussss（腾讯云）',
-                        '豆瓣 CDN By CMLiussss（阿里云）',
-                      ],
-                      onChanged: (value) async {
-                        await UserDataService.saveDoubanDataSource(value);
-                        if (!mounted) return;
-                        setState(() {
-                          _doubanDataSource = value;
-                        });
-                      },
-                      icon: LucideIcons.database,
-                    ),
-                    // 分割线
-                    Container(
-                      height: 1,
-                      color: widget.isDarkMode
-                          ? const Color(0xFF374151)
-                          : const Color(0xFFe5e7eb),
-                    ),
-                    // 豆瓣图片源选项
-                    _buildOptionSelector(
-                      title: '豆瓣图片源',
-                      currentValue: _doubanImageSource,
-                      options: const [
-                        '直连',
-                        '豆瓣官方精品 CDN',
-                        '豆瓣 CDN By CMLiussss（腾讯云）',
-                        '豆瓣 CDN By CMLiussss（阿里云）',
-                      ],
-                      onChanged: (value) async {
-                        await UserDataService.saveDoubanImageSource(value);
-                        if (!mounted) return;
-                        setState(() {
-                          _doubanImageSource = value;
-                        });
-                      },
-                      icon: LucideIcons.image,
-                    ),
-                    // 分割线
-                    Container(
-                      height: 1,
-                      color: widget.isDarkMode
-                          ? const Color(0xFF374151)
-                          : const Color(0xFFe5e7eb),
-                    ),
-                    // M3U8 代理 URL 选项
-                    _buildInputOption(
-                      title: 'M3U8 代理 URL',
-                      currentValue: _m3u8ProxyUrl,
-                      onTap: _showM3u8ProxyUrlDialog,
-                      icon: LucideIcons.link,
-                    ),
-                    // 分割线
-                    Container(
-                      height: 1,
-                      color: widget.isDarkMode
-                          ? const Color(0xFF374151)
-                          : const Color(0xFFe5e7eb),
-                    ),
-                    // 优选测速选项
-                    _buildToggleOption(
-                      title: '优选测速',
-                      value: _preferSpeedTest,
-                      onChanged: (value) async {
-                        await UserDataService.savePreferSpeedTest(value);
-                        if (!mounted) return;
-                        setState(() {
-                          _preferSpeedTest = value;
-                        });
-                      },
-                      icon: LucideIcons.zap,
-                    ),
-                    // 本地搜索选项（本地模式下不显示）
-                    if (!_isLocalMode) ...[
-                      // 分割线
-                      Container(
-                        height: 1,
-                        color: widget.isDarkMode
-                            ? const Color(0xFF374151)
-                            : const Color(0xFFe5e7eb),
-                      ),
-                      _buildToggleOption(
-                        title: '本地搜索',
-                        value: _localSearch,
-                        onChanged: (value) async {
-                          await UserDataService.saveLocalSearch(value);
-                          if (!mounted) return;
-                          setState(() {
-                            _localSearch = value;
-                          });
-                        },
-                        icon: LucideIcons.search,
-                      ),
-                    ],
-                    // 分割线
-                    Container(
-                      height: 1,
-                      color: widget.isDarkMode
-                          ? const Color(0xFF374151)
-                          : const Color(0xFFe5e7eb),
-                    ),
-                    // 清除豆瓣缓存按钮
-                    Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: _handleClearDoubanCache,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
+                        // 离线缓存入口与设置（仅移动端显示）
+                        if (!DeviceUtils.isPC()) ...[
+                          Container(
+                            height: 1,
+                            color: widget.isDarkMode
+                                ? const Color(0xFF374151)
+                                : const Color(0xFFe5e7eb),
                           ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                LucideIcons.trash2,
-                                size: 20,
-                                color: const Color(0xFFf59e0b),
-                              ),
-                              const SizedBox(width: 12),
-                              Text(
-                                '清除豆瓣缓存',
-                                style: FontUtils.poppins(
-                                  fontSize: 16,
-                                  color: widget.isDarkMode
-                                      ? const Color(0xFFffffff)
-                                      : const Color(0xFF1f2937),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
+                          ListenableBuilder(
+                            listenable: DownloadManager.instance,
+                            builder: (context, _) {
+                              final manager = DownloadManager.instance;
+                              final activeCount = manager.activeCount;
+                              final completedCount = manager.tasks
+                                  .where((t) => t.isCompleted)
+                                  .length;
+                              final badgeText = activeCount > 0
+                                  ? '下载中 $activeCount'
+                                  : (completedCount > 0
+                                      ? '$completedCount 集'
+                                      : '');
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      onTap: () {
+                                        final nav = Navigator.of(context);
+                                        widget.onClose?.call();
+                                        nav.push(
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                const DownloadsScreen(),
+                                          ),
+                                        );
+                                      },
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 16,
+                                          vertical: 10,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            const Icon(
+                                              Icons
+                                                  .download_for_offline_outlined,
+                                              size: 20,
+                                              color: Color(0xFF2ecc71),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Text(
+                                                '离线缓存',
+                                                style: FontUtils.poppins(
+                                                  fontSize: 16,
+                                                  color: widget.isDarkMode
+                                                      ? const Color(0xFFffffff)
+                                                      : const Color(0xFF1f2937),
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                            if (badgeText.isNotEmpty)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: (activeCount > 0
+                                                          ? const Color(
+                                                              0xFF3b82f6)
+                                                          : const Color(
+                                                              0xFF2ecc71))
+                                                      .withValues(alpha: 0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(10),
+                                                ),
+                                                child: Text(
+                                                  badgeText,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: activeCount > 0
+                                                        ? const Color(
+                                                            0xFF3b82f6)
+                                                        : const Color(
+                                                            0xFF2ecc71),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    height: 1,
+                                    color: widget.isDarkMode
+                                        ? const Color(0xFF374151)
+                                        : const Color(0xFFe5e7eb),
+                                  ),
+                                  _buildOptionSelector(
+                                    title: '同时缓存集数',
+                                    currentValue:
+                                        '${manager.maxConcurrentTasks} 集',
+                                    options: const ['1 集', '2 集', '3 集'],
+                                    onChanged: (value) async {
+                                      final parsed =
+                                          int.tryParse(value.split(' ').first);
+                                      if (parsed != null) {
+                                        await manager
+                                            .setMaxConcurrentTasks(parsed);
+                                      }
+                                    },
+                                    icon: Icons.layers_outlined,
+                                  ),
+                                  Container(
+                                    height: 1,
+                                    color: widget.isDarkMode
+                                        ? const Color(0xFF374151)
+                                        : const Color(0xFFe5e7eb),
+                                  ),
+                                  _buildOptionSelector(
+                                    title: '分片并发数',
+                                    currentValue:
+                                        '${manager.segmentConcurrency}',
+                                    options: const ['2', '4', '6', '8'],
+                                    onChanged: (value) async {
+                                      final parsed = int.tryParse(value);
+                                      if (parsed != null) {
+                                        await manager
+                                            .setSegmentConcurrency(parsed);
+                                      }
+                                    },
+                                    icon: Icons.speed_outlined,
+                                  ),
+                                  Container(
+                                    height: 1,
+                                    color: widget.isDarkMode
+                                        ? const Color(0xFF374151)
+                                        : const Color(0xFFe5e7eb),
+                                  ),
+                                  _buildToggleOption(
+                                    title: '仅 Wi-Fi 缓存',
+                                    value: manager.wifiOnly,
+                                    onChanged: (value) async {
+                                      await manager.setWifiOnly(value);
+                                    },
+                                    icon: Icons.wifi,
+                                  ),
+                                ],
+                              );
+                            },
                           ),
+                        ],
+                        // 分割线
+                        Container(
+                          height: 1,
+                          color: widget.isDarkMode
+                              ? const Color(0xFF374151)
+                              : const Color(0xFFe5e7eb),
                         ),
-                      ),
-                    ),
-                    // 分割线
-                    Container(
-                      height: 1,
-                      color: widget.isDarkMode
-                          ? const Color(0xFF374151)
-                          : const Color(0xFFe5e7eb),
-                    ),
-                    // 检查更新按钮
-                    Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: _handleCheckUpdate,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                LucideIcons.download,
-                                size: 20,
-                                color: const Color(0xFF3b82f6),
+                        // 清除豆瓣缓存按钮
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: _handleClearDoubanCache,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
                               ),
-                              const SizedBox(width: 12),
-                              Text(
-                                '检查更新',
-                                style: FontUtils.poppins(
-                                  fontSize: 16,
-                                  color: widget.isDarkMode
-                                      ? const Color(0xFFffffff)
-                                      : const Color(0xFF1f2937),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // 分割线
-                    Container(
-                      height: 1,
-                      color: widget.isDarkMode
-                          ? const Color(0xFF374151)
-                          : const Color(0xFFe5e7eb),
-                    ),
-                    // 登出按钮
-                    Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: _handleLogout,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                LucideIcons.logOut,
-                                size: 20,
-                                color: Color(0xFFef4444),
-                              ),
-                              const SizedBox(width: 12),
-                              Text(
-                                '登出',
-                                style: FontUtils.poppins(
-                                  fontSize: 16,
-                                  color: const Color(0xFFef4444),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // 分割线
-                    Container(
-                      height: 1,
-                      color: widget.isDarkMode
-                          ? const Color(0xFF374151)
-                          : const Color(0xFFe5e7eb),
-                    ),
-                    // 版本号
-                    MouseRegion(
-                      cursor: DeviceUtils.isPC()
-                          ? SystemMouseCursors.click
-                          : MouseCursor.defer,
-                      child: GestureDetector(
-                        onTap: () async {
-                          final url = Uri.parse(
-                              'https://github.com/MoonTechLab/Selene');
-                          if (await canLaunchUrl(url)) {
-                            await launchUrl(url,
-                                mode: LaunchMode.externalApplication);
-                          }
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 12,
-                          ),
-                          child: Center(
-                            child: Text(
-                              _version.isEmpty ? 'v1.4.3' : 'v$_version',
-                              style: FontUtils.poppins(
-                                fontSize: 14,
-                                color: widget.isDarkMode
-                                    ? const Color(0xFF9ca3af)
-                                    : const Color(0xFF6b7280),
-                                fontWeight: FontWeight.w500,
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    LucideIcons.trash2,
+                                    size: 20,
+                                    color: const Color(0xFFf59e0b),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Text(
+                                    '清除豆瓣缓存',
+                                    style: FontUtils.poppins(
+                                      fontSize: 16,
+                                      color: widget.isDarkMode
+                                          ? const Color(0xFFffffff)
+                                          : const Color(0xFF1f2937),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                         ),
-                      ),
+                        // 分割线
+                        Container(
+                          height: 1,
+                          color: widget.isDarkMode
+                              ? const Color(0xFF374151)
+                              : const Color(0xFFe5e7eb),
+                        ),
+                        // 检查更新按钮
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: _handleCheckUpdate,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    LucideIcons.download,
+                                    size: 20,
+                                    color: const Color(0xFF3b82f6),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Text(
+                                    '检查更新',
+                                    style: FontUtils.poppins(
+                                      fontSize: 16,
+                                      color: widget.isDarkMode
+                                          ? const Color(0xFFffffff)
+                                          : const Color(0xFF1f2937),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        // 分割线
+                        Container(
+                          height: 1,
+                          color: widget.isDarkMode
+                              ? const Color(0xFF374151)
+                              : const Color(0xFFe5e7eb),
+                        ),
+                        // 登出按钮
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: _handleLogout,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    LucideIcons.logOut,
+                                    size: 20,
+                                    color: Color(0xFFef4444),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Text(
+                                    '登出',
+                                    style: FontUtils.poppins(
+                                      fontSize: 16,
+                                      color: const Color(0xFFef4444),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        // 分割线
+                        Container(
+                          height: 1,
+                          color: widget.isDarkMode
+                              ? const Color(0xFF374151)
+                              : const Color(0xFFe5e7eb),
+                        ),
+                        // 版本号
+                        MouseRegion(
+                          cursor: DeviceUtils.isPC()
+                              ? SystemMouseCursors.click
+                              : MouseCursor.defer,
+                          child: GestureDetector(
+                            onTap: () async {
+                              final url = Uri.parse(
+                                  'https://github.com/MoonTechLab/Selene');
+                              if (await canLaunchUrl(url)) {
+                                await launchUrl(url,
+                                    mode: LaunchMode.externalApplication);
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 12,
+                              ),
+                              child: Center(
+                                child: Text(
+                                  _version.isEmpty ? 'v1.4.3' : 'v$_version',
+                                  style: FontUtils.poppins(
+                                    fontSize: 14,
+                                    color: widget.isDarkMode
+                                        ? const Color(0xFF9ca3af)
+                                        : const Color(0xFF6b7280),
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
